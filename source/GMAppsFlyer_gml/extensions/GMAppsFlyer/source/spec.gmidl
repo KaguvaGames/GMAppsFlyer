@@ -1,0 +1,399 @@
+[gml_api]
+module GMAppsFlyer;
+
+// GMAppsFlyer: AppsFlyer mobile attribution for GameMaker, one GML API on every platform:
+//   Android: AppsFlyer Android SDK 7.0.4 (Gradle, com.appsflyer:af-android-sdk)
+//   iOS:     AppsFlyer iOS SDK 7.1.0 (AppsFlyerLib.xcframework, bundled with the extension)
+//   HTML5:   AppsFlyer Web SDK (PBA, loaded from websdk.appsflyer.com): events, customer user id, AppsFlyer id, stop
+//   Windows, macOS, Linux: no AppsFlyer SDK exists. Every call returns NotSupported; callbacks get one failure.
+//
+// Order of calls (the same as AppsFlyer's own SDKs):
+//   1. settings: appsflyer_set_debug, the callbacks (conversion data, deep links), consent, customer user id,
+//      deep link domains, the iOS ATT wait...
+//   2. appsflyer_init(dev_key, app_id)        (Android / iOS: "" uses the extension options DevKey / iOSAppId;
+//                                             HTML5: dev_key is the Web Dev Key)
+//   3. appsflyer_start(callback)              (sends the install / session; the callback says if it reached AppsFlyer)
+//   4. events: appsflyer_log_event, appsflyer_log_ad_revenue, appsflyer_validate_and_log_purchase...
+//
+// Every function returns an AppsFlyerStatus (Ok = 0) or a value. appsflyer_get_last_error() describes the last result
+// that was not Ok. Every function that takes a callback calls it exactly once, also when it fails before reaching the
+// SDK (then the function also returns the reason). Callbacks run on the game's thread, the frame after the event.
+//
+// Event values (`values_json`) are a JSON object as text: json_stringify({ af_level: 3, af_score: 120 }), or "" for
+// none. Numbers stay numbers, text stays text. Lists (`domains`, `partners`) are comma-separated text.
+//
+// The conversion data and deep link callbacks may be set before or after appsflyer_init: what arrives before a
+// callback is set is kept (the latest of each) and handed to the callback when it is set.
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Enums
+// ---------------------------------------------------------------------------------------------------------------------
+
+// The same numbers as GMAdjust's AdjustStatus, so a game can switch between the two.
+[global, bind = typed_gml]
+enum AppsFlyerStatus : int32
+{
+    Ok = 0,
+    NotInitialized = -1,     // the call needs appsflyer_init first
+    NotSupported = -2,       // this platform has no such feature (see the table in the README)
+    InvalidArgument = -3,    // an empty dev key / event name, bad JSON, a value out of range
+    AlreadyInitialized = -4, // a second appsflyer_init, or a setting that only works before appsflyer_init
+    NoActivity = -5,         // Android: the game's activity is gone
+    Busy = -6,               // the same request is still running (appsflyer_start, the tracking prompt)
+    Stopped = -7,            // appsflyer_stop(true) is on: the SDK sends nothing
+    SdkError = -100          // the SDK threw or is missing (see appsflyer_get_last_error)
+}
+
+// Values of AppsFlyerDeepLinkData.status
+[global, bind = typed_gml]
+enum AppsFlyerDeepLinkStatus : int32
+{
+    NotFound = 0, // no deep link for this launch (also: no deferred deep link for this install)
+    Found = 1,    // deep_link_value and the other fields are set
+    Error = 2     // the lookup failed: error_message says why (timeout, network...)
+}
+
+// The mediation platform that served an ad (AppsFlyer's ad revenue connector). Use Custom for your own mediation and
+// DirectMonetization when the ad network was called directly.
+[global, bind = typed_gml]
+enum AppsFlyerMediationNetwork : int32
+{
+    GoogleAdMob = 1,
+    IronSource = 2,
+    ApplovinMax = 3,
+    Fyber = 4,
+    Appodeal = 5,
+    Admost = 6,
+    Topon = 7,
+    Tradplus = 8,
+    Yandex = 9,
+    Chartboost = 10,
+    Unity = 11,
+    ToponPte = 12,
+    Custom = 13,
+    DirectMonetization = 14,
+    GoogleAdManager = 15,
+    CloudX = 16
+}
+
+[global, bind = typed_gml]
+enum AppsFlyerPurchaseType : int32
+{
+    Subscription = 0,
+    OneTimePurchase = 1
+}
+
+// A consent answer for appsflyer_set_consent. Unknown = not asked / not known (the field is left out).
+[global, bind = typed_gml]
+enum AppsFlyerConsentValue : int32
+{
+    Unknown = -1,
+    No = 0,
+    Yes = 1
+}
+
+// iOS App Tracking Transparency status (ATTrackingManager.AuthorizationStatus). Unavailable on other platforms.
+[global, bind = typed_gml]
+enum AppsFlyerAttStatus : int32
+{
+    Unavailable = -1,
+    NotDetermined = 0,
+    Restricted = 1,
+    Denied = 2,
+    Authorized = 3
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Callback payloads
+// ---------------------------------------------------------------------------------------------------------------------
+
+// The answer to a request: appsflyer_start, appsflyer_log_event_ex.
+[global]
+class `[[AppsFlyerRequestResult]]` prototype Object
+{
+    // true: AppsFlyer's server accepted it
+    [field] property success : bool { get; set; }
+    // 0 on success. Otherwise the SDK's code (Android RequestError / HTTP status, iOS NSError code) or an
+    // AppsFlyerStatus when the extension refused the call before the SDK saw it.
+    [field] property error_code : int32 { get; set; }
+    // "" on success
+    [field] property error_message : string { get; set; }
+}
+
+// Install attribution ("conversion data", GCD). Delivered once per launch, after appsflyer_start.
+[global]
+class `[[AppsFlyerConversionData]]` prototype Object
+{
+    // false: the request failed (error_message says why); the other fields are empty
+    [field] property success : bool { get; set; }
+    [field] property error_message : string { get; set; }
+    // true only on the first launch after the install
+    [field] property is_first_launch : bool { get; set; }
+    // "Organic" or "Non-organic"
+    [field] property af_status : string { get; set; }
+    // The network that brought the install ("" for organic)
+    [field] property media_source : string { get; set; }
+    [field] property campaign : string { get; set; }
+    // Everything AppsFlyer sent, as a JSON object (json_parse it): af_status, media_source, campaign, adset,
+    // install_time, deep_link_value, af_sub1..5...
+    [field] property data_json : string { get; set; }
+}
+
+// A deep link (unified deep linking, UDL): a OneLink opened the app (direct), or the app was installed from one and
+// this is its first launch (deferred).
+[global]
+class `[[AppsFlyerDeepLinkData]]` prototype Object
+{
+    // AppsFlyerDeepLinkStatus
+    [field] property status : int32 { get; set; }
+    // "" unless status is Error
+    [field] property error_message : string { get; set; }
+    // true: the link was clicked before the install (deferred deep link)
+    [field] property is_deferred : bool { get; set; }
+    // Where to take the player: the link's deep_link_value ("level_5", "shop"...)
+    [field] property deep_link_value : string { get; set; }
+    [field] property media_source : string { get; set; }
+    [field] property campaign : string { get; set; }
+    [field] property campaign_id : string { get; set; }
+    [field] property match_type : string { get; set; }
+    [field] property af_sub1 : string { get; set; }
+    [field] property af_sub2 : string { get; set; }
+    [field] property af_sub3 : string { get; set; }
+    [field] property af_sub4 : string { get; set; }
+    [field] property af_sub5 : string { get; set; }
+    // The whole click event as a JSON object (deep_link_sub1..10 and your own link parameters are here)
+    [field] property data_json : string { get; set; }
+}
+
+// The answer to appsflyer_validate_and_log_purchase.
+[global]
+class `[[AppsFlyerValidationResult]]` prototype Object
+{
+    // true: AppsFlyer validated the purchase with the store and logged it
+    [field] property success : bool { get; set; }
+    [field] property error_code : int32 { get; set; }
+    [field] property error_message : string { get; set; }
+    // AppsFlyer's answer as a JSON object ("{}" when there is none)
+    [field] property result_json : string { get; set; }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Information and diagnostics (any time)
+// ---------------------------------------------------------------------------------------------------------------------
+
+// true where an AppsFlyer SDK exists (Android, iOS, HTML5); false on Windows, macOS and Linux
+[global, bind = typed_gml]
+function appsflyer_is_supported() : bool;
+
+// "GMAppsFlyer 1.0.0 / android 7.0.4" (the extension and this platform's AppsFlyer SDK)
+[global, bind = typed_gml]
+function appsflyer_get_version() : string;
+
+// The AppsFlyer SDK's own version ("7.0.4"), "" where there is none
+[global, bind = typed_gml]
+function appsflyer_get_sdk_version() : string;
+
+// The message of the last call that did not return Ok ("" if none yet)
+[global, bind = typed_gml]
+function appsflyer_get_last_error() : string;
+
+// The SDK's debug log (logcat, the Xcode console, the browser console). Never in a release build.
+[global, bind = typed_gml]
+function appsflyer_set_debug(enabled : bool) : int32;
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Callbacks (before or after appsflyer_init)
+// ---------------------------------------------------------------------------------------------------------------------
+
+// callback(data : AppsFlyerConversionData): the install attribution, once per launch after appsflyer_start.
+// Replaces the previous callback. Data that arrived before the callback was set is handed over at once.
+[global, bind = typed_gml]
+function appsflyer_set_conversion_data_listener(callback : func) : int32;
+
+// callback(data : AppsFlyerDeepLinkData): every deep link (direct and deferred). Same rules as above.
+// Android and iOS (HTML5: NotSupported).
+[global, bind = typed_gml]
+function appsflyer_set_deep_link_listener(callback : func) : int32;
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Settings (before appsflyer_init or appsflyer_start, as noted)
+// ---------------------------------------------------------------------------------------------------------------------
+
+// How long the SDK waits for a deferred deep link before giving NotFound, in milliseconds (SDK default 3000).
+// Before appsflyer_start. Android and iOS.
+[global, bind = typed_gml]
+function appsflyer_set_deep_link_timeout(milliseconds : real) : int32;
+
+// Your branded OneLink domains ("click.mygame.com,go.mygame.com"). Before appsflyer_start. Android and iOS.
+[global, bind = typed_gml]
+function appsflyer_set_one_link_custom_domains(domains : string) : int32;
+
+// Domains that wrap a OneLink in another link (email click recording...). Before appsflyer_start. Android and iOS.
+[global, bind = typed_gml]
+function appsflyer_set_resolve_deep_link_urls(domains : string) : int32;
+
+// Your own id for the player (an account id). Sent with every event from then on. "" clears it. Any time; set it
+// before appsflyer_start to have it on the install too.
+[global, bind = typed_gml]
+function appsflyer_set_customer_user_id(user_id : string) : int32;
+
+// The default currency of revenue events without af_currency (ISO 4217: "USD"). Android and iOS.
+[global, bind = typed_gml]
+function appsflyer_set_currency_code(currency : string) : int32;
+
+// Custom data sent with the install and sessions (shown in raw data reports): a JSON object as text. Android and iOS.
+[global, bind = typed_gml]
+function appsflyer_set_additional_data(data_json : string) : int32;
+
+// Stops sharing events with these partners ("googleadwords_int,facebook_int"; "all" for every partner); ""
+// clears the filter. Android and iOS.
+[global, bind = typed_gml]
+function appsflyer_set_sharing_filter_for_partners(partners : string) : int32;
+
+// Seconds between two launches for them to count as two sessions (SDK default 5). Android and iOS.
+[global, bind = typed_gml]
+function appsflyer_set_min_time_between_sessions(seconds : int32) : int32;
+
+// Stops the SDK from reading the advertising id (Android GAID / iOS IDFA). Before appsflyer_start. Android and iOS.
+[global, bind = typed_gml]
+function appsflyer_set_disable_advertising_identifiers(disabled : bool) : int32;
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Consent and privacy
+// ---------------------------------------------------------------------------------------------------------------------
+
+// DMA / GDPR consent for this launch (the SDK does not remember it: call it on every launch, before appsflyer_start,
+// and again when the player changes their answer). Each value is an AppsFlyerConsentValue:
+//   subject_to_gdpr: is the player in the EEA / UK? Yes, No or Unknown.
+//   data_usage, ads_personalization, ad_storage: the player's answers (Unknown when not asked).
+// Android and iOS.
+[global, bind = typed_gml]
+function appsflyer_set_consent(subject_to_gdpr : int32, data_usage : int32, ads_personalization : int32, ad_storage : int32) : int32;
+
+// true: the SDK reads the IAB TCF v2 consent string a CMP saved on the device (IABTCF_* keys) and sends it.
+// Before appsflyer_start. Android and iOS.
+[global, bind = typed_gml]
+function appsflyer_enable_tcf_data_collection(enabled : bool) : int32;
+
+// true: AppsFlyer still counts the player but without any device ids (opt-out of attribution). Any time.
+// Android and iOS.
+[global, bind = typed_gml]
+function appsflyer_anonymize_user(enabled : bool) : int32;
+
+// true: the SDK stops sending anything (full opt-out); false: it may send again (call appsflyer_start again then).
+// Any time after appsflyer_init. HTML5: disables / enables the Web SDK's measurement.
+[global, bind = typed_gml]
+function appsflyer_stop(stopped : bool) : int32;
+
+// true while appsflyer_stop(true) is on
+[global, bind = typed_gml]
+function appsflyer_is_stopped() : bool;
+
+// ---------------------------------------------------------------------------------------------------------------------
+// iOS: App Tracking Transparency and SKAdNetwork
+// ---------------------------------------------------------------------------------------------------------------------
+
+// The current ATT status (AppsFlyerAttStatus). Android, HTML5, desktop: Unavailable (-1).
+[global, bind = typed_gml]
+function appsflyer_get_tracking_authorization_status() : int32;
+
+// Shows Apple's tracking prompt (once per install; later calls answer at once with the saved status).
+// callback(status : AppsFlyerAttStatus). Needs the NSUserTrackingUsageDescription text (extension option).
+// Elsewhere: returns NotSupported and calls back with Unavailable.
+[global, bind = typed_gml]
+function appsflyer_request_tracking_authorization(callback : func) : int32;
+
+// iOS: appsflyer_start waits up to this many seconds while the ATT status is NotDetermined, so the install can carry
+// the IDFA when the player allows tracking (show the prompt with appsflyer_request_tracking_authorization meanwhile). 0 = no wait
+// (default). AppsFlyer suggests 60. Before appsflyer_start. Elsewhere NotSupported.
+[global, bind = typed_gml]
+function appsflyer_set_att_wait_timeout(seconds : real) : int32;
+
+// iOS: true stops the SDK from updating SKAdNetwork conversion values (when another SDK or your own code does it).
+// Before appsflyer_start. Elsewhere NotSupported.
+[global, bind = typed_gml]
+function appsflyer_set_disable_skadnetwork(disabled : bool) : int32;
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Start
+// ---------------------------------------------------------------------------------------------------------------------
+
+// Sets up the SDK with your keys. dev_key: AppsFlyer dashboard > App settings > Dev key (HTML5: the Web dev key of
+// your brand bundle). app_id: iOS only, the numeric Apple id of the app ("123456789", no "id"); Android and HTML5
+// ignore it. "" takes the value from the extension options. Sends nothing yet.
+[global, bind = typed_gml]
+function appsflyer_init(dev_key : string, app_id : string) : int32;
+
+// true after a successful appsflyer_init
+[global, bind = typed_gml]
+function appsflyer_is_initialized() : bool;
+
+// Sends the install or the session. callback(result : AppsFlyerRequestResult) once the request is answered (or
+// failed). Call it once per launch: the extension starts a new session by itself each time the game comes back to the
+// front. A second call in the same session sends nothing and gives the session's answer again.
+// Returns Busy while a start is running, NotInitialized, Stopped.
+[global, bind = typed_gml]
+function appsflyer_start(callback : func) : int32;
+
+// true after appsflyer_start was called (whatever its answer)
+[global, bind = typed_gml]
+function appsflyer_is_started() : bool;
+
+// The AppsFlyer id of this install ("1702938475123-1234567890123456789"; HTML5: the web user id). "" before
+// appsflyer_init or when not known yet.
+[global, bind = typed_gml]
+function appsflyer_get_appsflyer_id() : string;
+
+// ---------------------------------------------------------------------------------------------------------------------
+// In-app events (after appsflyer_init)
+// ---------------------------------------------------------------------------------------------------------------------
+
+// Logs an in-app event: name is one of AppsFlyer's ("af_level_achieved", "af_purchase", "af_tutorial_completion")
+// or your own (at most 45 characters). values_json: the event's values, "" for none.
+// The SDK sends it in the background (and keeps it until it can).
+[global, bind = typed_gml]
+function appsflyer_log_event(name : string, values_json : string) : int32;
+
+// The same, with callback(result : AppsFlyerRequestResult) when AppsFlyer answered. Android and iOS; HTML5 calls
+// back with success as soon as the Web SDK took the event.
+[global, bind = typed_gml]
+function appsflyer_log_event_ex(name : string, values_json : string, callback : func) : int32;
+
+// An event with revenue: adds af_revenue (revenue, a number) and af_currency (ISO 4217, "USD") to values_json.
+// For a store purchase, prefer appsflyer_validate_and_log_purchase (it checks the receipt).
+[global, bind = typed_gml]
+function appsflyer_log_revenue_event(name : string, revenue : real, currency : string, values_json : string) : int32;
+
+// Ad revenue (AppsFlyer's ad revenue connector, the af_ad_revenue event): one call per ad impression, with the
+// revenue your mediation reported (AdMob's paid event, AppLovin MAX's revenue callback...).
+//   monetization_network: the ad network that showed the ad ("googleadmob", "applovin", "unityads"...)
+//   mediation_network: AppsFlyerMediationNetwork
+//   currency: ISO 4217 ("USD"); revenue: the impression's value in that currency (not micros)
+//   extra_json: "" or a JSON object, e.g. { country: "US", ad_unit: "...", ad_type: "rewarded", placement: "shop" }
+// Android and iOS.
+[global, bind = typed_gml]
+function appsflyer_log_ad_revenue(monetization_network : string, mediation_network : int32, currency : string, revenue : real, extra_json : string) : int32;
+
+// Validates a store purchase with AppsFlyer (purchase validation V2 / ROI360) and logs it as revenue when it is
+// valid. callback(result : AppsFlyerValidationResult).
+//   Android: purchase_token = Purchase.getPurchaseToken() from Google Play Billing; product_id = the product id.
+//   iOS: purchase_token = the StoreKit transaction id; product_id = the product id.
+//   extra_json: "" or extra values for the logged event.
+// Android and iOS. Needs AppsFlyer's purchase validation enabled for the app in the dashboard.
+[global, bind = typed_gml]
+function appsflyer_validate_and_log_purchase(purchase_type : int32, product_id : string, purchase_token : string, extra_json : string, callback : func) : int32;
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Uninstall measurement
+// ---------------------------------------------------------------------------------------------------------------------
+
+// The push token AppsFlyer uses to detect uninstalls (silent pushes).
+//   Android: the Firebase Cloud Messaging registration token.
+//   iOS: the APNs device token as hex text ("a1b2c3...", 64 characters or more).
+// Get it from your push notification extension. After appsflyer_init. Android and iOS.
+[global, bind = typed_gml]
+function appsflyer_set_uninstall_token(token : string) : int32;
+
+// iOS: true for development builds (APNs sandbox) when testing uninstall measurement. Elsewhere NotSupported.
+[global, bind = typed_gml]
+function appsflyer_set_use_uninstall_sandbox(enabled : bool) : int32;

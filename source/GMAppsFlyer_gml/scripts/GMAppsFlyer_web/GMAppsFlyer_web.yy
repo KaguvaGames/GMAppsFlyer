@@ -1,0 +1,10 @@
+{
+  "$GMScript":"v1",
+  "%Name":"GMAppsFlyer_web",
+  "isCompatibility":false,
+  "isDnD":false,
+  "name":"GMAppsFlyer_web",
+  "parent":{"name":"ExtensionCore","path":"folders/ExtensionCore.yy",},
+  "resourceType":"GMScript",
+  "resourceVersion":"2.0",
+}

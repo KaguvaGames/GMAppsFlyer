@@ -1,0 +1,9 @@
+{
+  "timeout": 180000,
+  "pre": [],
+  "steps": [
+    {"until": "RESULT=", "timeout": 120000},
+    {"shot": "tests"},
+    {"eval": "JSON.stringify({started: GMAF.appsflyer_is_started(), sdk: GMAF.appsflyer_get_sdk_version(), id: GMAF.appsflyer_get_appsflyer_id(), afq: (window.AF && window.AF.q) ? window.AF.q.length : -1, plugins: window.AF_SDK ? Object.keys(window.AF_SDK.PLUGINS) : null})"}
+  ]
+}

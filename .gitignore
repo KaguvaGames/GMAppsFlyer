@@ -1,0 +1,14 @@
+# build trees
+**/source/out/
+**/source/build/
+output/
+# The built libraries (GMAppsFlyer.dll, libGMAppsFlyer.dylib / .so, iOSSourceFromMac/*.zip) are part of the repo.
+# Other CMake output in the extension folder:
+source/GMAppsFlyer_gml/extensions/GMAppsFlyer/*.pdb
+source/GMAppsFlyer_gml/extensions/GMAppsFlyer/*.lib
+source/GMAppsFlyer_gml/extensions/GMAppsFlyer/*.exp
+# AppsFlyer's iOS SDK: fetched by tools/mac/trim_appsflyer_xcframework.sh (into source/third_party and iOSSourceFromMac)
+source/GMAppsFlyer_gml/extensions/GMAppsFlyer/source/third_party/AppsFlyerLib.xcframework/
+.DS_Store
+# never commit real AppsFlyer dev keys: tools/autotest uses placeholders only
+*.devkey
