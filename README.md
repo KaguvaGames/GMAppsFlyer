@@ -238,6 +238,11 @@ Copy the `GMAppsFlyer` extension (with `iOSSourceFromMac/`), the `ExtensionCore`
 `ExtensionCore_api`, `ExtensionCore_exports`, `GMAppsFlyer_API` and `GMAppsFlyer_web` into your project. Android needs
 `minSdk` 23 or higher and *Allow Backup* on; iOS 13 or higher (ATT needs 14).
 
+## Support
+
+GMAppsFlyer is free, also in games that you sell (see the licence). If it helps your game, you can support Kaguva Games
+on Ko-fi: https://ko-fi.com/kaguva. Tips pay for new extensions and test devices. They are never required.
+
 ## Licence
 
 GMAppsFlyer: free to use, also in games you sell. Your game's credits must say "Uses GMAppsFlyer by Kaguva Games". See [LICENSE](LICENSE).
