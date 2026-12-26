@@ -24,6 +24,19 @@ Covered:
 
 This extension is not made or endorsed by AppsFlyer. The AppsFlyer SDKs are AppsFlyer's, under their own terms.
 
+## When to use it
+
+**A good choice for:**
+
+- Phone games that pay for ads and need to know which campaign brought each player, with an AppsFlyer account.
+- Following installs, purchases, ad income and links that open the game, with the same call shape as GMAdjust.
+
+**Better with something else:**
+
+- Learning how players play, such as where they stop: GMGameAnalytics is made for that, also on computers.
+- Games that don't pay for ads: the App Store and Google Play already show your downloads, with nothing to add.
+- Computer games: AppsFlyer has no SDK there, so every call answers NotSupported.
+
 ## Status
 
 Checked on 2026-12-09 (Windows, macOS, HTML5) and 2026-12-13 (Android, iOS, Linux), runtime 2024.14.4.268. The demo's
