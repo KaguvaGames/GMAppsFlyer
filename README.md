@@ -253,9 +253,9 @@ Copy the `GMAppsFlyer` extension (with `iOSSourceFromMac/`), the `ExtensionCore`
 
 ## Support
 
-GMAppsFlyer is free, also in games that you sell (see the licence). If it helps your game, you can support Kaguva Games
+GMAppsFlyer is free, also in games that you sell (see the licence). If it helps your game, you can support Kaguva
 on Ko-fi: https://ko-fi.com/kaguva. Tips pay for new extensions and test devices. They are never required.
 
 ## Licence
 
-GMAppsFlyer: free to use, also in games you sell. Your game's credits must say "Uses GMAppsFlyer by Kaguva Games". See [LICENSE](LICENSE).
+GMAppsFlyer: free to use, also in games you sell. Your game's credits must say "Uses GMAppsFlyer by Kaguva". See [LICENSE](LICENSE).
